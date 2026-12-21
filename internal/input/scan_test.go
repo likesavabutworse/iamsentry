@@ -310,3 +310,23 @@ func equalInts(a, b []int) bool {
 	}
 	return true
 }
+
+// A well-formed YAML/JSON file whose top level isn't a mapping can't be an
+// IAM document; it must be skipped, not abort the scan of its neighbors.
+func TestScan_SkipsNonMappingFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "list.yaml", "- a\n- b\n")
+	writeFile(t, dir, "array.json", `[1, 2]`)
+	writeFile(t, dir, "policy.json", `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}`)
+
+	objs, skipped, err := Scan(dir)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(objs) != 1 {
+		t.Errorf("got %d objects, want 1 (the policy)", len(objs))
+	}
+	if len(skipped) != 2 {
+		t.Errorf("got %d skipped, want 2: %v", len(skipped), skipped)
+	}
+}

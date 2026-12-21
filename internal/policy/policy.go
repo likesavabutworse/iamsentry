@@ -4,6 +4,7 @@
 package policy
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -51,6 +52,33 @@ func (s *StringOrSlice) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("action/resource field is neither a string nor an array of strings: %w", err)
 	}
 	*s = multi
+	return nil
+}
+
+// UnmarshalJSON accepts "Statement" as either an array or, as IAM's grammar
+// also allows, a single statement object. It always marshals back out as an
+// array, which is the one shape Rego rules and Access Analyzer both expect.
+func (d *Document) UnmarshalJSON(data []byte) error {
+	type plain Document
+	aux := struct {
+		*plain
+		Statement json.RawMessage
+	}{plain: (*plain)(d)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	d.Statement = nil
+	switch raw := bytes.TrimSpace(aux.Statement); {
+	case len(raw) == 0 || bytes.Equal(raw, []byte("null")):
+	case raw[0] == '{':
+		var one Statement
+		if err := json.Unmarshal(raw, &one); err != nil {
+			return err
+		}
+		d.Statement = []Statement{one}
+	default:
+		return json.Unmarshal(raw, &d.Statement)
+	}
 	return nil
 }
 

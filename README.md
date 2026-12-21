@@ -165,16 +165,17 @@ to a `deny` set; each `deny` entry is an object with `rule_id`, `msg`, and
 optional `severity` (`critical`/`high`/`medium`/`low`/`info`, defaults to
 `medium`).
 
-**Built-in rule bundle** (`internal/rules/builtin/`) ships six rules,
+**Built-in rule bundle** (`internal/rules/builtin/`) ships seven rules,
 deliberately narrow and cross-checked against existing prior art. 
 See `internal/rules/builtin/README.md` for the full list and each `.rego` 
 file's header comment for its specific source(s):
 
 - Privilege-escalation actions (`iam:PutRolePolicy`, `iam:AttachRolePolicy`,
-  etc.) in a role's own policy
+  etc.), including wildcard forms like `iam:Put*Policy`, in a role's own policy
 - `iam:PassRole` on a wildcard resource with no `Condition`
 - A full-admin statement (`Action: "*"`, `Resource: "*"`)
 - `iam:*` granted alone
+- `Allow` with `NotAction` on `Resource: "*"`
 - IAM identity/credential-bootstrapping actions (`iam:CreateUser`,
   `iam:CreateAccessKey`, `iam:CreateSAMLProvider`, etc.) that no
   application/workload role has a legitimate need for

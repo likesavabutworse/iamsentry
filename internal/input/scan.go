@@ -173,6 +173,12 @@ func scanFile(f string) ([]Object, []Skipped, error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("parsing %s: %w", f, err)
 		}
+		// A list or scalar at the top level is well-formed but can't be an
+		// IAM document; skip it rather than let one stray file abort the scan.
+		if len(node.Content) > 0 && node.Content[0].Kind != yaml.MappingNode {
+			skipped = append(skipped, Skipped{SourceFile: f, Reason: "top level is not a mapping, so not an IAM policy document or a supported ACK CRD"})
+			continue
+		}
 		var doc map[string]any
 		if err := node.Decode(&doc); err != nil {
 			return nil, nil, fmt.Errorf("parsing %s: %w", f, err)

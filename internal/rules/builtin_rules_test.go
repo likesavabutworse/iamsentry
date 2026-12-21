@@ -252,3 +252,78 @@ func TestBuiltin_WildcardResourceOnScopableAction(t *testing.T) {
 		}
 	})
 }
+
+func TestBuiltin_ActionGlobs(t *testing.T) {
+	eng, ctx := newBuiltinEngine(t)
+	allow := func(actions ...string) policy.Statement {
+		return policy.Statement{Effect: "Allow", Action: actions, Resource: policy.StringOrSlice{"arn:aws:iam::123456789012:role/x"}}
+	}
+
+	t.Run("privilege escalation fires on a glob that covers a listed action", func(t *testing.T) {
+		for _, a := range []string{"iam:Put*Policy", "iam:Attach*", "IAM:PutRole?olicy"} {
+			if v := evalStatement(t, eng, ctx, allow(a)); !hasRule(v, "iamsentry.iam.privilege_escalation_action") {
+				t.Errorf("Action %q: expected privilege_escalation_action, got %v", a, v)
+			}
+		}
+	})
+
+	t.Run("privilege escalation ignores a glob that covers none", func(t *testing.T) {
+		if v := evalStatement(t, eng, ctx, allow("iam:Get*", "s3:Put*")); hasRule(v, "iamsentry.iam.privilege_escalation_action") {
+			t.Errorf("did not expect the rule to fire, got %v", v)
+		}
+	})
+
+	// "*" and "iam:*" have their own rules; matching them here too would
+	// stack three findings on one statement.
+	t.Run("bare wildcards are left to their own rules", func(t *testing.T) {
+		for _, a := range []string{"*", "iam:*"} {
+			if v := evalStatement(t, eng, ctx, allow(a)); hasRule(v, "iamsentry.iam.privilege_escalation_action") {
+				t.Errorf("Action %q: did not expect privilege_escalation_action, got %v", a, v)
+			}
+		}
+	})
+
+	t.Run("unnecessary identity management fires on a glob", func(t *testing.T) {
+		if v := evalStatement(t, eng, ctx, allow("iam:Create*")); !hasRule(v, "iamsentry.iam.unnecessary_identity_management_action") {
+			t.Errorf("expected unnecessary_identity_management_action, got %v", v)
+		}
+	})
+}
+
+func TestBuiltin_AllowNotActionOnWildcardResource(t *testing.T) {
+	eng, ctx := newBuiltinEngine(t)
+	const id = "iamsentry.iam.allow_not_action_wildcard_resource"
+
+	t.Run("fires on Allow + NotAction + Resource *", func(t *testing.T) {
+		v := evalStatement(t, eng, ctx, policy.Statement{
+			Effect:    "Allow",
+			NotAction: policy.StringOrSlice{"s3:*"},
+			Resource:  policy.StringOrSlice{"*"},
+		})
+		if !hasRule(v, id) {
+			t.Errorf("expected %s, got %v", id, v)
+		}
+	})
+
+	t.Run("does not fire on Deny + NotAction", func(t *testing.T) {
+		v := evalStatement(t, eng, ctx, policy.Statement{
+			Effect:    "Deny",
+			NotAction: policy.StringOrSlice{"s3:*"},
+			Resource:  policy.StringOrSlice{"*"},
+		})
+		if hasRule(v, id) {
+			t.Errorf("a Deny statement must not fire, got %v", v)
+		}
+	})
+
+	t.Run("does not fire on a scoped Resource", func(t *testing.T) {
+		v := evalStatement(t, eng, ctx, policy.Statement{
+			Effect:    "Allow",
+			NotAction: policy.StringOrSlice{"s3:*"},
+			Resource:  policy.StringOrSlice{"arn:aws:s3:::bucket/*"},
+		})
+		if hasRule(v, id) {
+			t.Errorf("a scoped Resource must not fire, got %v", v)
+		}
+	})
+}

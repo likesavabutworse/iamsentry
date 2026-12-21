@@ -30,7 +30,7 @@ IAMSENTRY_UNNECESSARY_IDENTITY_ACTIONS := {
 deny[v] {
 	stmt := iamsentry_permission_statements[_]
 	stmt.Effect == "Allow"
-	matched := {a | a := stmt.Action[_]; IAMSENTRY_UNNECESSARY_IDENTITY_ACTIONS[lower(a)]}
+	matched := iamsentry_grants_action(stmt, IAMSENTRY_UNNECESSARY_IDENTITY_ACTIONS)
 	count(matched) > 0
 	v := {
 		"rule_id": "iamsentry.iam.unnecessary_identity_management_action",

@@ -21,3 +21,20 @@ iamsentry_permission_statements[stmt] {
 iamsentry_permission_statements[stmt] {
 	stmt := input.inline_policies[_].Statement[_]
 }
+
+# iamsentry_grants_action holds an action from `actions` that stmt allows,
+# whether named exactly or covered by a glob such as "iam:Put*Policy" or
+# "iam:Attach*". Bare "*" and "iam:*" are skipped on purpose: those have
+# their own rules (iam_full_admin, iam_wildcard_action), and matching them
+# here would stack three findings on one statement. IAM matches actions
+# case-insensitively, hence the lower().
+iamsentry_grants_action(stmt, actions) = granted {
+	granted := {a |
+		a := actions[_]
+		pattern := lower(stmt.Action[_])
+		not iamsentry_bare_wildcard[pattern]
+		glob.match(pattern, [], a)
+	}
+}
+
+iamsentry_bare_wildcard := {"*", "iam:*"}

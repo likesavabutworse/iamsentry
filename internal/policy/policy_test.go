@@ -42,3 +42,27 @@ func TestStringOrSlice_UnmarshalsBothShapes(t *testing.T) {
 		t.Errorf("array form: Action = %v", multi.Action)
 	}
 }
+
+// IAM allows "Statement" to be a single object instead of an array; a
+// scan used to abort on it.
+func TestDocument_UnmarshalsSingleStatementObject(t *testing.T) {
+	var d Document
+	if err := json.Unmarshal([]byte(`{"Version":"2012-10-17","Statement":{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}}`), &d); err != nil {
+		t.Fatalf("Unmarshal single-object Statement: %v", err)
+	}
+	if d.Version != "2012-10-17" || len(d.Statement) != 1 || d.Statement[0].Effect != "Allow" {
+		t.Errorf("Document = %+v, want Version kept and one Allow statement", d)
+	}
+
+	b, err := json.Marshal(d)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("Unmarshal marshaled output: %v", err)
+	}
+	if _, ok := m["Statement"].([]any); !ok {
+		t.Errorf("Statement marshaled as %T, want an array (what Rego and Access Analyzer expect)", m["Statement"])
+	}
+}
