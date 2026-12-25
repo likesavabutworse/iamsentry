@@ -1,6 +1,6 @@
 module github.com/likesavabutworse/iamsentry
 
-go 1.26.3
+go 1.27.5
 
 require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.3
