@@ -1,0 +1,318 @@
+---
+apiVersion: aws.platform.upbound.io/v1alpha1
+kind: EKS
+metadata:
+  name: configuration-aws-eks
+  namespace: default
+spec:
+  crossplane:
+    resourceRefs:
+    - apiVersion: eks.aws.m.upbound.io/v1beta1
+      kind: Cluster
+      name: configuration-aws-eks-7f8797638036
+    - apiVersion: eks.aws.m.upbound.io/v1beta1
+      kind: PodIdentityAssociation
+      name: configuration-aws-eks-372e659fc7cd
+    - apiVersion: helm.m.crossplane.io/v1beta1
+      kind: ProviderConfig
+      name: configuration-aws-eks
+    - apiVersion: iam.aws.m.upbound.io/v1beta1
+      kind: Role
+      name: configuration-aws-eks-1b7fe8513613
+    - apiVersion: iam.aws.m.upbound.io/v1beta1
+      kind: Role
+      name: configuration-aws-eks-8711c86f20d3
+    - apiVersion: iam.aws.m.upbound.io/v1beta1
+      kind: Role
+      name: configuration-aws-eks-9b47827a9351
+    - apiVersion: kubernetes.m.crossplane.io/v1alpha1
+      kind: ProviderConfig
+      name: configuration-aws-eks
+status:
+  conditions:
+  - lastTransitionTime: "2024-01-01T00:00:00Z"
+    reason: WatchCircuitClosed
+    status: "True"
+    type: Responsive
+  - lastTransitionTime: "2024-01-01T00:00:00Z"
+    reason: ReconcileSuccess
+    status: "True"
+    type: Synced
+  - lastTransitionTime: "2024-01-01T00:00:00Z"
+    message: 'Unready resources: controlplaneRole, ebsCSIDriverPodIdentityAssociation,
+      ebsCSIDriverRole, and 2 more'
+    reason: Creating
+    status: "False"
+    type: Ready
+  eks:
+    clusterArn: null
+    clusterName: null
+    nodeGroup:
+      instanceType: ""
+    nodeGroupArn: null
+    oidcIssuerUrl: ""
+---
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: controlplaneRole
+  generateName: configuration-aws-eks-
+  labels:
+    crossplane.io/composite: configuration-aws-eks
+    role: controlplane
+  name: configuration-aws-eks-1b7fe8513613
+  namespace: default
+  ownerReferences:
+  - apiVersion: aws.platform.upbound.io/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EKS
+    name: configuration-aws-eks
+    uid: 11285016-ddfe-5ae1-b6de-612693fb463f
+spec:
+  forProvider:
+    assumeRolePolicy: |
+      {
+          "Version": "2012-10-17",
+          "Statement": [
+              {
+                  "Effect": "Allow",
+                  "Principal": {
+                      "Service": [
+                          "eks.amazonaws.com"
+                      ]
+                  },
+                  "Action": [
+                      "sts:AssumeRole"
+                  ]
+              }
+          ]
+        }
+    forceDetachPolicies: true
+    managedPolicyArns:
+    - arn:aws:iam::aws:policy/AmazonEKSClusterPolicy
+    tags:
+      upbound.io/ctp-id: configuration-aws-eks
+      upbound.io/ctp-resource: controlplaneRole
+  managementPolicies:
+  - '*'
+---
+apiVersion: eks.aws.m.upbound.io/v1beta1
+kind: PodIdentityAssociation
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: ebsCSIDriverPodIdentityAssociation
+  generateName: configuration-aws-eks-
+  labels:
+    crossplane.io/composite: configuration-aws-eks
+  name: configuration-aws-eks-372e659fc7cd
+  namespace: default
+  ownerReferences:
+  - apiVersion: aws.platform.upbound.io/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EKS
+    name: configuration-aws-eks
+    uid: 11285016-ddfe-5ae1-b6de-612693fb463f
+spec:
+  forProvider:
+    clusterNameSelector:
+      matchControllerRef: true
+    namespace: kube-system
+    region: us-west-2
+    roleArnSelector:
+      matchControllerRef: true
+      matchLabels:
+        role: ebs-csi-driver
+    serviceAccount: ebs-csi-controller-sa
+    tags:
+      upbound.io/ctp-id: configuration-aws-eks
+      upbound.io/ctp-resource: ebsCSIDriverPodIdentityAssociation
+  managementPolicies:
+  - '*'
+---
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: ebsCSIDriverRole
+  generateName: configuration-aws-eks-
+  labels:
+    crossplane.io/composite: configuration-aws-eks
+    role: ebs-csi-driver
+  name: configuration-aws-eks-9b47827a9351
+  namespace: default
+  ownerReferences:
+  - apiVersion: aws.platform.upbound.io/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EKS
+    name: configuration-aws-eks
+    uid: 11285016-ddfe-5ae1-b6de-612693fb463f
+spec:
+  forProvider:
+    assumeRolePolicy: |
+      {
+          "Version": "2012-10-17",
+          "Statement": [
+              {
+                  "Effect": "Allow",
+                  "Principal": {
+                      "Service": "pods.eks.amazonaws.com"
+                  },
+                  "Action": [
+                      "sts:AssumeRole",
+                      "sts:TagSession"
+                  ]
+              }
+          ]
+      }
+    forceDetachPolicies: true
+    managedPolicyArns:
+    - arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy
+    tags:
+      upbound.io/ctp-id: configuration-aws-eks
+      upbound.io/ctp-resource: ebsCSIDriverRole
+  managementPolicies:
+  - '*'
+---
+apiVersion: eks.aws.m.upbound.io/v1beta1
+kind: Cluster
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: kubernetesCluster
+  generateName: configuration-aws-eks-
+  labels:
+    crossplane.io/composite: configuration-aws-eks
+  name: configuration-aws-eks-7f8797638036
+  namespace: default
+  ownerReferences:
+  - apiVersion: aws.platform.upbound.io/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EKS
+    name: configuration-aws-eks
+    uid: 11285016-ddfe-5ae1-b6de-612693fb463f
+spec:
+  forProvider:
+    accessConfig:
+      authenticationMode: API_AND_CONFIG_MAP
+      bootstrapClusterCreatorAdminPermissions: true
+    region: us-west-2
+    roleArnSelector:
+      matchControllerRef: true
+      matchLabels:
+        role: controlplane
+    tags:
+      upbound.io/ctp-id: configuration-aws-eks
+      upbound.io/ctp-resource: kubernetesCluster
+    vpcConfig:
+      endpointPrivateAccess: true
+      subnetIdSelector:
+        matchLabels:
+          access: public
+          networks.aws.platform.upbound.io/network-id: configuration-aws-eks
+  initProvider:
+    bootstrapSelfManagedAddons: true
+  managementPolicies:
+  - '*'
+---
+apiVersion: iam.aws.m.upbound.io/v1beta1
+kind: Role
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: nodegroupRole
+  generateName: configuration-aws-eks-
+  labels:
+    crossplane.io/composite: configuration-aws-eks
+    role: nodegroup
+  name: configuration-aws-eks-8711c86f20d3
+  namespace: default
+  ownerReferences:
+  - apiVersion: aws.platform.upbound.io/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EKS
+    name: configuration-aws-eks
+    uid: 11285016-ddfe-5ae1-b6de-612693fb463f
+spec:
+  forProvider:
+    assumeRolePolicy: |
+      {
+          "Version": "2012-10-17",
+          "Statement": [
+              {
+                  "Effect": "Allow",
+                  "Principal": {
+                      "Service": [
+                          "ec2.amazonaws.com"
+                      ]
+                  },
+                  "Action": [
+                      "sts:AssumeRole"
+                  ]
+              }
+          ]
+        }
+    forceDetachPolicies: true
+    managedPolicyArns:
+    - arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy
+    - arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy
+    - arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy
+    - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly
+    tags:
+      upbound.io/ctp-id: configuration-aws-eks
+      upbound.io/ctp-resource: nodegroupRole
+  managementPolicies:
+  - '*'
+---
+apiVersion: helm.m.crossplane.io/v1beta1
+kind: ProviderConfig
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: providerConfig-helm
+  generateName: configuration-aws-eks-
+  labels:
+    crossplane.io/composite: configuration-aws-eks
+  name: configuration-aws-eks
+  namespace: default
+  ownerReferences:
+  - apiVersion: aws.platform.upbound.io/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EKS
+    name: configuration-aws-eks
+    uid: 11285016-ddfe-5ae1-b6de-612693fb463f
+spec:
+  credentials:
+    secretRef:
+      key: kubeconfig
+      name: configuration-aws-eks-ekscluster
+      namespace: default
+    source: Secret
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: ProviderConfig
+metadata:
+  annotations:
+    crossplane.io/composition-resource-name: providerConfig-kubernetes
+  generateName: configuration-aws-eks-
+  labels:
+    crossplane.io/composite: configuration-aws-eks
+  name: configuration-aws-eks
+  namespace: default
+  ownerReferences:
+  - apiVersion: aws.platform.upbound.io/v1alpha1
+    blockOwnerDeletion: true
+    controller: true
+    kind: EKS
+    name: configuration-aws-eks
+    uid: 11285016-ddfe-5ae1-b6de-612693fb463f
+spec:
+  credentials:
+    secretRef:
+      key: kubeconfig
+      name: configuration-aws-eks-ekscluster
+      namespace: default
+    source: Secret

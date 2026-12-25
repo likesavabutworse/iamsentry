@@ -12,6 +12,7 @@ make vet          # go vet ./...
 make fmt          # gofmt -w .
 make fmt-check    # fails if gofmt would change anything
 golangci-lint run # lint, matches CI (.github/workflows/ci.yml); no Makefile target yet
+make crossplane-e2e # Docker only: re-render Crossplane fixtures, diff, scan (not in CI)
 ```
 
 Run `make` (or at minimum `fmt-check`, `vet`, `test`) plus `golangci-lint run` before considering any change done. `gofmt` and `golangci-lint` are enforced in CI, not optional.

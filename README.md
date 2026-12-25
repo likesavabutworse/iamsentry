@@ -71,6 +71,19 @@ helm template ./chart -f values/prod.yaml > /tmp/rendered.yaml
 iamsentry scan --rules-dir ./iam-rules /tmp/rendered.yaml
 ```
 
+or, for Crossplane (Upbound `iam.aws.upbound.io` / `iam.aws.m.upbound.io`
+`Role`, `Policy`, `RolePolicy`, and classic `iam.aws.crossplane.io` `Role`,
+`Policy`), render the Composition first:
+
+```sh
+crossplane render xr.yaml composition.yaml functions.yaml > /tmp/rendered.yaml
+iamsentry scan /tmp/rendered.yaml
+```
+
+Crossplane resources map onto the same `Role`/`Policy` kinds Rego rules see
+for ACK. A policy field left empty in the render (patched in at runtime from
+status or an EnvironmentConfig) is skipped, not checked.
+
 or, for plain policy JSON produced by any other tool:
 
 ```sh

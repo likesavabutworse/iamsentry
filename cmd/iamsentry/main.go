@@ -99,7 +99,7 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "skipped %s: %s\n", s.SourceFile, s.Reason)
 	}
 	if len(objects) == 0 {
-		fmt.Fprintln(os.Stderr, "no IAM policy documents or ACK Role/Policy CRDs found")
+		fmt.Fprintln(os.Stderr, "no IAM policy documents, ACK Role/Policy CRDs, or Crossplane IAM resources found")
 		return 2
 	}
 

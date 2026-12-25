@@ -330,3 +330,192 @@ func TestScan_SkipsNonMappingFile(t *testing.T) {
 		t.Errorf("got %d skipped, want 2: %v", len(skipped), skipped)
 	}
 }
+
+func TestScan_UpboundRole(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "role.yaml", `apiVersion: iam.aws.upbound.io/v1beta1
+kind: Role
+metadata:
+  name: svc-example
+  annotations:
+    iamsentry.io/suppress: some.rule
+spec:
+  forProvider:
+    assumeRolePolicy: |
+      {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"pods.eks.amazonaws.com"},"Action":"sts:AssumeRole"}]}
+    inlinePolicy:
+      - name: s3-read
+        policy: |
+          {"Version":"2012-10-17","Statement":[
+            {"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::bucket/*"}
+          ]}
+      - name: removed
+    managedPolicyArns:
+      - arn:aws:iam::aws:policy/ReadOnlyAccess
+    tags:
+      owner: platform
+`)
+
+	objs, skipped, err := Scan(dir)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(skipped) != 0 || len(objs) != 1 {
+		t.Fatalf("objs=%+v skipped=%v", objs, skipped)
+	}
+	obj := objs[0]
+	if obj.Kind != KindRole || obj.Name != "svc-example" {
+		t.Fatalf("Kind=%v Name=%q", obj.Kind, obj.Name)
+	}
+	if obj.AssumeRolePolicy == nil || len(obj.AssumeRolePolicy.Statement) != 1 {
+		t.Fatalf("AssumeRolePolicy not parsed: %+v", obj.AssumeRolePolicy)
+	}
+	if obj.AssumeRolePolicyLocation.Line != 9 {
+		t.Errorf("AssumeRolePolicyLocation.Line = %d, want 9", obj.AssumeRolePolicyLocation.Line)
+	}
+	// An entry with no policy is how Upbound removes inline policies; nothing to check.
+	if len(obj.InlinePolicies) != 1 || len(obj.InlinePolicies["s3-read"].Statement) != 1 {
+		t.Fatalf("InlinePolicies = %+v", obj.InlinePolicies)
+	}
+	if got := obj.InlinePolicyLocations["s3-read"].LineFor(new(int)); got != 15 {
+		t.Errorf("inline statement 0 line = %d, want 15", got)
+	}
+	if len(obj.AttachedPolicyARNs) != 1 {
+		t.Errorf("AttachedPolicyARNs = %v", obj.AttachedPolicyARNs)
+	}
+	if obj.Tags["owner"] != "platform" {
+		t.Errorf("Tags = %v", obj.Tags)
+	}
+	if obj.Annotations["iamsentry.io/suppress"] != "some.rule" {
+		t.Errorf("Annotations = %v", obj.Annotations)
+	}
+}
+
+func TestScan_CrossplanePolicyKinds(t *testing.T) {
+	doc := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*"}]}`
+	cases := []struct{ apiVersion, kind, field string }{
+		{"iam.aws.upbound.io/v1beta1", "Policy", "policy"},
+		{"iam.aws.upbound.io/v1beta1", "RolePolicy", "policy"},
+		{"iam.aws.m.upbound.io/v1beta1", "Policy", "policy"},
+		{"iam.aws.crossplane.io/v1beta1", "Policy", "document"},
+	}
+	for _, c := range cases {
+		t.Run(c.apiVersion+"/"+c.kind, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, dir, "p.yaml", "apiVersion: "+c.apiVersion+"\nkind: "+c.kind+
+				"\nmetadata:\n  name: p1\nspec:\n  forProvider:\n    "+c.field+": '"+doc+"'\n")
+			objs, skipped, err := Scan(dir)
+			if err != nil {
+				t.Fatalf("Scan: %v", err)
+			}
+			if len(skipped) != 0 || len(objs) != 1 {
+				t.Fatalf("objs=%+v skipped=%v", objs, skipped)
+			}
+			o := objs[0]
+			if o.Kind != KindPolicy || o.Name != "p1" || o.Document == nil || o.DocumentLocation.Line != 7 {
+				t.Fatalf("unexpected object: %+v", o)
+			}
+		})
+	}
+}
+
+func TestScan_ClassicCrossplaneRole(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "role.yaml", `apiVersion: iam.aws.crossplane.io/v1beta1
+kind: Role
+metadata:
+  name: classic
+spec:
+  forProvider:
+    assumeRolePolicyDocument: '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
+    tags:
+      - key: owner
+        value: web
+`)
+	objs, _, err := Scan(dir)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(objs) != 1 || objs[0].Kind != KindRole || objs[0].AssumeRolePolicy == nil || objs[0].Tags["owner"] != "web" {
+		t.Fatalf("unexpected result: %+v", objs)
+	}
+}
+
+// crossplane render emits the XR followed by every composed resource; only
+// the IAM ones are scannable, and a policy left for runtime patching is
+// skipped rather than aborting the scan.
+func TestScan_CrossplaneRenderOutput(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "rendered.yaml", `apiVersion: platform.example.org/v1alpha1
+kind: XApp
+metadata:
+  name: app
+---
+apiVersion: iam.aws.upbound.io/v1beta1
+kind: Policy
+metadata:
+  name: app-policy
+spec:
+  forProvider:
+    policy: '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}'
+---
+apiVersion: iam.aws.upbound.io/v1beta1
+kind: Policy
+metadata:
+  name: app-patched-later
+spec:
+  forProvider: {}
+---
+apiVersion: iam.aws.upbound.io/v1beta1
+kind: RolePolicyAttachment
+metadata:
+  name: app-attach
+spec:
+  forProvider:
+    role: app
+`)
+	objs, skipped, err := Scan(dir)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(objs) != 1 || objs[0].Name != "app-policy" {
+		t.Fatalf("objs = %+v", objs)
+	}
+	if len(skipped) != 3 {
+		t.Fatalf("skipped = %v, want XR, unpatched policy, attachment", skipped)
+	}
+}
+
+// Fixtures are real `crossplane render` output of Upbound's platform-ref-aws
+// dependencies; testdata/crossplane/e2e.sh regenerates them.
+func TestScan_PlatformRefAWSRenders(t *testing.T) {
+	objs, _, err := Scan("../../testdata/crossplane")
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	roles := map[string]Object{}
+	for _, o := range objs {
+		if o.Kind != KindRole {
+			t.Fatalf("unexpected kind %v in %s", o.Kind, o.SourceFile)
+		}
+		roles[o.Name] = o
+	}
+	if len(roles) != 4 {
+		t.Fatalf("got %d roles, want 3 EKS + 1 LB controller pod identity", len(roles))
+	}
+	for name, r := range roles {
+		if r.AssumeRolePolicy == nil || len(r.AssumeRolePolicy.Statement) == 0 {
+			t.Errorf("%s: trust policy not parsed", name)
+		}
+		if r.Tags["upbound.io/ctp-id"] == "" && len(r.InlinePolicies) == 0 {
+			t.Errorf("%s: neither tags nor inline policy parsed", name)
+		}
+	}
+	lb, ok := roles["configuration-aws-lb-controller-1098bd2086f0"]
+	if !ok {
+		t.Fatalf("LB controller role missing; got %v", objs)
+	}
+	if n := len(lb.InlinePolicies["aws-lb-controller-policy"].Statement); n != 16 {
+		t.Errorf("LB controller inline policy has %d statements, want 16", n)
+	}
+}

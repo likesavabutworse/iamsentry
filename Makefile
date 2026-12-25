@@ -1,7 +1,7 @@
 BINARY := iamsentry
 BIN_DIR := bin
 
-.PHONY: all build test vet fmt fmt-check clean install
+.PHONY: all build test vet fmt fmt-check clean install crossplane-e2e
 
 all: fmt-check vet test build
 
@@ -22,6 +22,10 @@ fmt-check:
 	if [ -n "$$unformatted" ]; then \
 		echo "gofmt needed on:"; echo "$$unformatted"; exit 1; \
 	fi
+
+# Needs Docker; not part of `all`. UPDATE=1 rewrites the fixtures.
+crossplane-e2e: build
+	./testdata/crossplane/e2e.sh
 
 install:
 	go install ./cmd/iamsentry

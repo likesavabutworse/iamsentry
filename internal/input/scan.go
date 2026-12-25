@@ -1,6 +1,8 @@
 // Package input discovers and parses IAM policy sources: raw IAM policy JSON
 // (the universal shape, produced by any pipeline) and ACK
-// (aws-controllers-k8s) iam.services.k8s.aws Role/Policy CRDs. Both are
+// (aws-controllers-k8s) iam.services.k8s.aws Role/Policy CRDs, and Crossplane
+// IAM managed resources (Upbound iam.aws.upbound.io, classic
+// iam.aws.crossplane.io), e.g. from `crossplane render`. All are
 // consumed as already-rendered output — this package never runs Helm,
 // Kustomize, or anything else; the caller renders first.
 package input
@@ -32,6 +34,14 @@ const (
 // kind: InstanceProfile, Group, and User in this group are recognized but
 // intentionally not scanned (out of scope) — see unsupportedAckKinds.
 const ackAPIGroupPrefix = "iam.services.k8s.aws"
+
+// Crossplane IAM managed resources. Upbound's provider has a cluster-scoped
+// group and, since provider v2, a namespaced ".m." one; both share a schema.
+const (
+	upboundAPIGroupPrefix   = "iam.aws.upbound.io"
+	upboundNsAPIGroupPrefix = "iam.aws.m.upbound.io"
+	classicXPAPIGroupPrefix = "iam.aws.crossplane.io"
+)
 
 var unsupportedAckKinds = map[string]bool{
 	"InstanceProfile": true,
@@ -220,12 +230,32 @@ func classify(sourceFile string, doc map[string]any, root *yaml.Node) (*Object, 
 			return nil, fmt.Sprintf("unrecognized %s kind: %s", ackAPIGroupPrefix, kindStr), nil
 		}
 
+	case kindStr != "" && (strings.HasPrefix(apiVersion, upboundAPIGroupPrefix) || strings.HasPrefix(apiVersion, upboundNsAPIGroupPrefix)):
+		switch kindStr {
+		case "Role":
+			return parseCrossplaneRole(sourceFile, doc, root, "assumeRolePolicy")
+		case "Policy", "RolePolicy":
+			return parseCrossplanePolicy(sourceFile, doc, root, "policy")
+		default:
+			return nil, fmt.Sprintf("Crossplane kind: %s carries no policy document (not scanned)", kindStr), nil
+		}
+
+	case kindStr != "" && strings.HasPrefix(apiVersion, classicXPAPIGroupPrefix):
+		switch kindStr {
+		case "Role":
+			return parseCrossplaneRole(sourceFile, doc, root, "assumeRolePolicyDocument")
+		case "Policy":
+			return parseCrossplanePolicy(sourceFile, doc, root, "document")
+		default:
+			return nil, fmt.Sprintf("Crossplane kind: %s carries no policy document (not scanned)", kindStr), nil
+		}
+
 	case looksLikePolicyDocument(doc):
 		obj, err := parseRawPolicy(sourceFile, doc, root)
 		return obj, "", err
 
 	default:
-		return nil, "not an IAM policy document or a supported ACK CRD", nil
+		return nil, "not an IAM policy document or a supported ACK/Crossplane resource", nil
 	}
 }
 
@@ -326,6 +356,126 @@ func parseAckRole(sourceFile string, doc map[string]any, root *yaml.Node) (*Obje
 	}
 
 	return obj, nil
+}
+
+// crossplaneName is metadata.name: unlike ACK, Crossplane managed resources
+// usually take the AWS name from the external-name annotation or a
+// generated one, so the k8s name is the stable identifier.
+func crossplaneName(doc map[string]any) string {
+	metadata, _ := doc["metadata"].(map[string]any)
+	name, _ := metadata["name"].(string)
+	return name
+}
+
+// parseCrossplanePolicy handles every Crossplane kind that holds exactly one
+// identity policy document under spec.forProvider[field]. A missing document
+// is skipped, not fatal: in `crossplane render` output it is often patched in
+// at runtime (from status or an EnvironmentConfig) and can't be checked
+// offline.
+func parseCrossplanePolicy(sourceFile string, doc map[string]any, root *yaml.Node, field string) (*Object, string, error) {
+	kind, _ := doc["kind"].(string)
+	name := crossplaneName(doc)
+	spec, _ := doc["spec"].(map[string]any)
+	fp, _ := spec["forProvider"].(map[string]any)
+	docStr, _ := fp[field].(string)
+	if docStr == "" {
+		return nil, fmt.Sprintf("kind: %s %q has no spec.forProvider.%s (set at runtime?), not scanned", kind, name, field), nil
+	}
+	d, err := policy.ParseDocument(docStr)
+	if err != nil {
+		return nil, "", fmt.Errorf("kind: %s %q spec.forProvider.%s: %w", kind, name, field, err)
+	}
+	return &Object{
+		SourceFile:  sourceFile,
+		Kind:        KindPolicy,
+		Name:        name,
+		Document:    &d,
+		Tags:        parseTags(fp["tags"]),
+		Annotations: parseAckAnnotations(doc),
+
+		Line:             root.Line,
+		DocumentLocation: embeddedLocation(mappingPath(root, "spec", "forProvider"), field),
+	}, "", nil
+}
+
+// parseCrossplaneRole reads a Crossplane Role's trust policy from
+// spec.forProvider[trustField]. Upbound Roles may also carry inline
+// policies (inlinePolicy: [{name, policy}]) and managedPolicyArns.
+func parseCrossplaneRole(sourceFile string, doc map[string]any, root *yaml.Node, trustField string) (*Object, string, error) {
+	name := crossplaneName(doc)
+	spec, _ := doc["spec"].(map[string]any)
+	fp, _ := spec["forProvider"].(map[string]any)
+	fpNode := mappingPath(root, "spec", "forProvider")
+
+	obj := &Object{
+		SourceFile:  sourceFile,
+		Kind:        KindRole,
+		Name:        name,
+		Tags:        parseTags(fp["tags"]),
+		Annotations: parseAckAnnotations(doc),
+
+		Line:                     root.Line,
+		AssumeRolePolicyLocation: embeddedLocation(fpNode, trustField),
+	}
+
+	if trustStr, ok := fp[trustField].(string); ok && trustStr != "" {
+		d, err := policy.ParseDocument(trustStr)
+		if err != nil {
+			return nil, "", fmt.Errorf("kind: Role %q spec.forProvider.%s: %w", name, trustField, err)
+		}
+		obj.AssumeRolePolicy = &d
+	}
+
+	if inline, ok := fp["inlinePolicy"].([]any); ok {
+		obj.InlinePolicies = make(map[string]policy.Document, len(inline))
+		obj.InlinePolicyLocations = make(map[string]PolicyLocation, len(inline))
+		_, listNode := mappingEntry(fpNode, "inlinePolicy")
+		for i, v := range inline {
+			entry, _ := v.(map[string]any)
+			policyName, _ := entry["name"].(string)
+			docStr, _ := entry["policy"].(string)
+			// An entry without a policy is how Upbound says "remove inline policies".
+			if docStr == "" {
+				continue
+			}
+			d, err := policy.ParseDocument(docStr)
+			if err != nil {
+				return nil, "", fmt.Errorf("kind: Role %q spec.forProvider.inlinePolicy[%d]: %w", name, i, err)
+			}
+			obj.InlinePolicies[policyName] = d
+			var itemNode *yaml.Node
+			if listNode != nil && i < len(listNode.Content) {
+				itemNode = listNode.Content[i]
+			}
+			obj.InlinePolicyLocations[policyName] = embeddedLocation(itemNode, "policy")
+		}
+	}
+
+	if arns, ok := fp["managedPolicyArns"].([]any); ok {
+		for _, a := range arns {
+			if s, ok := a.(string); ok {
+				obj.AttachedPolicyARNs = append(obj.AttachedPolicyARNs, s)
+			}
+		}
+	}
+
+	return obj, "", nil
+}
+
+// parseTags accepts both tag shapes in use: a plain map (Upbound) or a
+// [{key, value}] list (ACK, classic Crossplane).
+func parseTags(v any) map[string]string {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return parseAckTags(v)
+	}
+	tags := make(map[string]string, len(m))
+	for k, val := range m {
+		if s, ok := val.(string); ok {
+			tags[k] = s
+		}
+	}
+	return tags
 }
 
 // mappingEntry returns the key and value nodes for key in mapping node m,
