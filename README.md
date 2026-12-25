@@ -316,7 +316,7 @@ steps:
 
 | Input | Default | |
 |---|---|---|
-| `path` | `.` | IAM policy JSON, or an ACK Role/Policy CRD file or directory |
+| `path` | required | rendered IAM policy JSON, ACK, or Crossplane resources (file or directory); not the repo root, since unrendered templates fail to parse |
 | `no-aws` | `false` | disable the AWS Access Analyzer layer (local Rego checks only) |
 | `rules-dir` | | directory of additional user-supplied `.rego` rules |
 | `suppressions` | | path to a suppressions YAML file (default: `.iamsentry-suppressions.yaml` if present) |

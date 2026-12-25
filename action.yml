@@ -6,8 +6,10 @@ branding:
 
 inputs:
   path:
-    description: IAM policy JSON, or an ACK Role/Policy CRD file or directory, to scan.
-    default: "."
+    # No default: scanning the whole repo aborts on any non-YAML .yaml/.json
+    # file, such as a Helm template or a tsconfig.json with comments.
+    description: Rendered IAM policy JSON, ACK, or Crossplane resources (file or directory) to scan.
+    required: true
   no-aws:
     description: Disable the AWS Access Analyzer layer (local Rego checks only).
     default: "false"
@@ -93,6 +95,8 @@ runs:
         SARIF: ${{ inputs.upload-sarif }}
         ANNOTATIONS: ${{ inputs.annotations }}
       run: |
+        # GitHub doesn't enforce required inputs.
+        if [ -z "$SCAN_PATH" ]; then echo "::error::iamsentry: the path input is required"; exit 2; fi
         out="$RUNNER_TEMP/iamsentry"
         mkdir -p "$out"
         flags=(--fail-on "$FAIL_ON" -o text)
