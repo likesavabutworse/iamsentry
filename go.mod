@@ -6,7 +6,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.3
 	github.com/aws/aws-sdk-go-v2/service/accessanalyzer v1.55.0
 	github.com/open-policy-agent/opa v1.20.2
-	golang.org/x/sync v0.22.0
+	golang.org/x/sync v0.25.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
