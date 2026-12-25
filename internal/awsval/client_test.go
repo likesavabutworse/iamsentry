@@ -2,7 +2,10 @@ package awsval
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/accessanalyzer"
 	"github.com/aws/aws-sdk-go-v2/service/accessanalyzer/types"
@@ -169,5 +172,51 @@ func TestValidatePolicy_StatementIndexFromLocation(t *testing.T) {
 	}
 	if findings[1].StatementIndex != nil {
 		t.Errorf("StatementIndex = %d, want nil for a finding with no location", *findings[1].StatementIndex)
+	}
+}
+
+// Callers fan out per object, per document and per deny-list entry, so the
+// cap has to hold across all of them at once, not per caller.
+func TestClient_CapsConcurrentCallsAcrossOperations(t *testing.T) {
+	var inFlight, peak atomic.Int32
+	track := func() {
+		n := inFlight.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+		inFlight.Add(-1)
+	}
+	c := NewClient(&fakeAPI{
+		validatePolicy: func(*accessanalyzer.ValidatePolicyInput) (*accessanalyzer.ValidatePolicyOutput, error) {
+			track()
+			return &accessanalyzer.ValidatePolicyOutput{}, nil
+		},
+		checkAccessNotGranted: func(*accessanalyzer.CheckAccessNotGrantedInput) (*accessanalyzer.CheckAccessNotGrantedOutput, error) {
+			track()
+			return &accessanalyzer.CheckAccessNotGrantedOutput{Result: types.CheckAccessNotGrantedResultPass}, nil
+		},
+	})
+
+	var wg sync.WaitGroup
+	for i := range 40 {
+		wg.Go(func() {
+			var err error
+			if i%2 == 0 {
+				_, err = c.ValidatePolicy(context.Background(), "{}", types.PolicyTypeIdentityPolicy, "")
+			} else {
+				_, err = c.CheckAccessNotGranted(context.Background(), "{}", nil, types.AccessCheckPolicyTypeIdentityPolicy)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := peak.Load(); got > maxConcurrentCalls {
+		t.Errorf("peak concurrent AWS calls = %d, want <= %d", got, maxConcurrentCalls)
 	}
 }

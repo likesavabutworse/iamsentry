@@ -24,12 +24,30 @@ type API interface {
 	CheckNoPublicAccess(ctx context.Context, params *accessanalyzer.CheckNoPublicAccessInput, optFns ...func(*accessanalyzer.Options)) (*accessanalyzer.CheckNoPublicAccessOutput, error)
 }
 
+// maxConcurrentCalls caps in-flight AWS calls across every caller sharing a
+// Client: the CLI fans out per object, document and deny-list entry, and
+// only a shared cap keeps that within Access Analyzer's throttling limits
+// (the SDK's default retryer absorbs occasional throttling at this level).
+const maxConcurrentCalls = 8
+
 type Client struct {
 	api API
+	sem chan struct{}
 }
 
 func NewClient(api API) *Client {
-	return &Client{api: api}
+	return &Client{api: api, sem: make(chan struct{}, maxConcurrentCalls)}
+}
+
+// call runs fn while holding one of the Client's call slots.
+func (c *Client) call(ctx context.Context, fn func() error) error {
+	select {
+	case c.sem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-c.sem }()
+	return fn()
 }
 
 // Finding is a unified result shape for all four operations, so the renderer
@@ -60,7 +78,11 @@ func (c *Client) ValidatePolicy(ctx context.Context, policyDocument string, poli
 	var findings []Finding
 	paginator := accessanalyzer.NewValidatePolicyPaginator(c.api, in)
 	for paginator.HasMorePages() {
-		out, err := paginator.NextPage(ctx)
+		var out *accessanalyzer.ValidatePolicyOutput
+		err := c.call(ctx, func() (err error) {
+			out, err = paginator.NextPage(ctx)
+			return err
+		})
 		if err != nil {
 			return nil, fmt.Errorf("access-analyzer:ValidatePolicy: %w", err)
 		}
@@ -80,10 +102,14 @@ func (c *Client) ValidatePolicy(ctx context.Context, policyDocument string, poli
 
 // CheckAccessNotGranted returns nil findings on PASS.
 func (c *Client) CheckAccessNotGranted(ctx context.Context, policyDocument string, access []types.Access, policyType types.AccessCheckPolicyType) ([]Finding, error) {
-	out, err := c.api.CheckAccessNotGranted(ctx, &accessanalyzer.CheckAccessNotGrantedInput{
-		PolicyDocument: &policyDocument,
-		Access:         access,
-		PolicyType:     policyType,
+	var out *accessanalyzer.CheckAccessNotGrantedOutput
+	err := c.call(ctx, func() (err error) {
+		out, err = c.api.CheckAccessNotGranted(ctx, &accessanalyzer.CheckAccessNotGrantedInput{
+			PolicyDocument: &policyDocument,
+			Access:         access,
+			PolicyType:     policyType,
+		})
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("access-analyzer:CheckAccessNotGranted: %w", err)
@@ -96,10 +122,14 @@ func (c *Client) CheckAccessNotGranted(ctx context.Context, policyDocument strin
 
 // CheckNoNewAccess returns nil findings on PASS.
 func (c *Client) CheckNoNewAccess(ctx context.Context, newPolicyDocument, existingPolicyDocument string, policyType types.AccessCheckPolicyType) ([]Finding, error) {
-	out, err := c.api.CheckNoNewAccess(ctx, &accessanalyzer.CheckNoNewAccessInput{
-		NewPolicyDocument:      &newPolicyDocument,
-		ExistingPolicyDocument: &existingPolicyDocument,
-		PolicyType:             policyType,
+	var out *accessanalyzer.CheckNoNewAccessOutput
+	err := c.call(ctx, func() (err error) {
+		out, err = c.api.CheckNoNewAccess(ctx, &accessanalyzer.CheckNoNewAccessInput{
+			NewPolicyDocument:      &newPolicyDocument,
+			ExistingPolicyDocument: &existingPolicyDocument,
+			PolicyType:             policyType,
+		})
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("access-analyzer:CheckNoNewAccess: %w", err)
@@ -112,9 +142,13 @@ func (c *Client) CheckNoNewAccess(ctx context.Context, newPolicyDocument, existi
 
 // CheckNoPublicAccess returns nil findings on PASS.
 func (c *Client) CheckNoPublicAccess(ctx context.Context, policyDocument string, resourceType types.AccessCheckResourceType) ([]Finding, error) {
-	out, err := c.api.CheckNoPublicAccess(ctx, &accessanalyzer.CheckNoPublicAccessInput{
-		PolicyDocument: &policyDocument,
-		ResourceType:   resourceType,
+	var out *accessanalyzer.CheckNoPublicAccessOutput
+	err := c.call(ctx, func() (err error) {
+		out, err = c.api.CheckNoPublicAccess(ctx, &accessanalyzer.CheckNoPublicAccessInput{
+			PolicyDocument: &policyDocument,
+			ResourceType:   resourceType,
+		})
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("access-analyzer:CheckNoPublicAccess: %w", err)

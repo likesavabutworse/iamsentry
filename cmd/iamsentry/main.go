@@ -27,12 +27,6 @@ import (
 	"github.com/likesavabutworse/iamsentry/internal/suppress"
 )
 
-// awsCallConcurrency is fixed rather than a flag: the AWS SDK's default
-// retryer already absorbs occasional throttling at this scale, and the
-// per-object loop in run stays sequential, so this is the only
-// concurrency knob in the binary.
-const awsCallConcurrency = 8
-
 // suppressAnnotation is the ACK CRD annotation key honored for per-object
 // suppressions — see internal/suppress package doc.
 const suppressAnnotation = "iamsentry.io/suppress"
@@ -128,7 +122,11 @@ func run(args []string) int {
 
 	var results []render.Result
 	var annotationEntries []suppress.Entry
-	for _, obj := range objects {
+	// AWS checks run for all objects at once (awsval.Client caps the calls in
+	// flight); results are kept per object so output order stays stable.
+	awsResults := make([][]render.Result, len(objects))
+	g, gctx := errgroup.WithContext(ctx)
+	for i, obj := range objects {
 		regoIn, err := rules.ToInput(obj)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -142,24 +140,31 @@ func run(args []string) int {
 		results = append(results, render.FromRego(obj.SourceFile, obj.Name, regoLine(obj), violations)...)
 
 		if awsClient != nil {
-			aaResults, err := runAccessAnalyzer(ctx, awsClient, obj)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "error calling Access Analyzer for %s: %v\n", obj.SourceFile, err)
-				return 2
-			}
-			results = append(results, aaResults...)
-
-			denyResults, err := runDenyListChecks(ctx, awsClient, obj, denyEntries)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "error running deny-list checks for %s: %v\n", obj.SourceFile, err)
-				return 2
-			}
-			results = append(results, denyResults...)
+			g.Go(func() error {
+				aaResults, err := runAccessAnalyzer(gctx, awsClient, obj)
+				if err != nil {
+					return fmt.Errorf("calling Access Analyzer for %s: %w", obj.SourceFile, err)
+				}
+				denyResults, err := runDenyListChecks(gctx, awsClient, obj, denyEntries)
+				if err != nil {
+					return fmt.Errorf("running deny-list checks for %s: %w", obj.SourceFile, err)
+				}
+				awsResults[i] = append(aaResults, denyResults...)
+				return nil
+			})
 		}
 
 		if ids := obj.Annotations[suppressAnnotation]; ids != "" {
 			annotationEntries = append(annotationEntries, suppress.FromAnnotation(splitCommaList(ids), obj.SourceFile, obj.Name)...)
 		}
+	}
+
+	if err := g.Wait(); err != nil {
+		fmt.Fprintf(os.Stderr, "error %v\n", err)
+		return 2
+	}
+	for _, r := range awsResults {
+		results = append(results, r...)
 	}
 
 	suppressionSet, err := loadSuppressions(*suppressionsPath, annotationEntries, splitCommaList(*ignore))
@@ -363,7 +368,6 @@ func runAccessAnalyzer(ctx context.Context, c *awsval.Client, obj input.Object) 
 	)
 
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(awsCallConcurrency)
 
 	check := func(doc *policy.Document, loc input.PolicyLocation, policyType types.PolicyType, resourceType types.ValidatePolicyResourceType) {
 		if doc == nil {
@@ -419,8 +423,8 @@ func runAccessAnalyzer(ctx context.Context, c *awsval.Client, obj input.Object) 
 // tagged with entry.ID via IssueCode (reusing the field ValidatePolicy
 // puts its issue codes in) so it gets a stable, suppressible rule_id.
 //
-// The per-entry calls for a given document run concurrently (bounded by
-// awsCallConcurrency) since nothing about the one-call-per-entry
+// The per-entry calls for a given document run concurrently (capped by
+// awsval.Client) since nothing about the one-call-per-entry
 // requirement above forces them to run one at a time.
 func runDenyListChecks(ctx context.Context, c *awsval.Client, obj input.Object, entries []denylist.Entry) ([]render.Result, error) {
 	if len(entries) == 0 {
@@ -441,7 +445,6 @@ func runDenyListChecks(ctx context.Context, c *awsval.Client, obj input.Object, 
 
 		var mu sync.Mutex
 		g, gctx := errgroup.WithContext(ctx)
-		g.SetLimit(awsCallConcurrency)
 		for _, entry := range entries {
 			g.Go(func() error {
 				access := []types.Access{{Actions: entry.Actions, Resources: entry.Resources}}
