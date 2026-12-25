@@ -133,7 +133,7 @@ func Scan(path string) ([]Object, []Skipped, error) {
 			return nil, nil, fmt.Errorf("walking %s: %w", path, err)
 		}
 	} else {
-		files = []string{path}
+		files = []string{filepath.Clean(path)}
 	}
 	sort.Strings(files)
 

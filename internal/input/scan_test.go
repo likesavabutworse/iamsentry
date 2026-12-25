@@ -519,3 +519,18 @@ func TestScan_PlatformRefAWSRenders(t *testing.T) {
 		t.Errorf("LB controller inline policy has %d statements, want 16", n)
 	}
 }
+
+// Suppression globs match SourceFile, so a file named directly must get the
+// same cleaned path a directory walk produces ("./a/p.json" -> "a/p.json").
+func TestScan_SingleFilePathIsCleaned(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "p.json", `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}`)
+
+	objs, _, err := Scan(dir + "/./p.json")
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if want := filepath.Join(dir, "p.json"); len(objs) != 1 || objs[0].SourceFile != want {
+		t.Fatalf("SourceFile = %q, want %q", objs[0].SourceFile, want)
+	}
+}
