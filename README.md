@@ -309,7 +309,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@v7
-  - uses: likesavabutworse/iamsentry@v0.2.0 # x-release-please-version
+  - uses: likesavabutworse/iamsentry@v0.3.0 # x-release-please-version
     with:
       path: ./policies
 ```
