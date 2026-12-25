@@ -38,5 +38,5 @@ Run `make` (or at minimum `fmt-check`, `vet`, `test`) plus `golangci-lint run` b
 - Comments only for WHY, never what the code does.
 - For bug fixes: add a failing test first (each internal package has a sibling `_test.go`), then fix.
 - Before changing behavior around rules, denylist, or suppressions: identify root cause with concrete evidence (a failing policy example, a rule output, a test), not just a symptom.
-- Releases are tagged, not automatic on merge — don't assume a merge to main publishes a release (see `.goreleaser.yaml`).
+- Releases come only from merging release-please's release PR (see `.github/workflows/release.yml`); an ordinary merge to main doesn't publish one. Don't hand-edit CHANGELOG.md or the version in `.release-please-manifest.json` outside that PR.
 - Never install extra dependencies unless explicitly asked.

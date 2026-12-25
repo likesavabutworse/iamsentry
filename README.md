@@ -309,7 +309,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@v7
-  - uses: likesavabutworse/iamsentry@main
+  - uses: likesavabutworse/iamsentry@v0.1.0 # x-release-please-version
     with:
       path: ./policies
 ```
@@ -353,4 +353,16 @@ make test     # go test ./...
 make vet      # go vet ./...
 make fmt      # gofmt -w .
 make clean    # remove bin/
+make hooks    # check commit subjects locally (Conventional Commits)
 ```
+
+### Releases
+
+Commit subjects follow [Conventional Commits](https://www.conventionalcommits.org)
+(`feat:`, `fix:`, `perf:`, ...; `!` marks a breaking change), enforced in CI.
+On every push to `main`, [release-please](https://github.com/googleapis/release-please)
+updates an open release PR with the next version and its
+[CHANGELOG.md](CHANGELOG.md) entry. Merging that PR tags the release, and the
+release workflow attaches the binaries and pushes the image to
+`ghcr.io/likesavabutworse/iamsentry`. Before 1.0, a breaking change bumps the
+minor version.
