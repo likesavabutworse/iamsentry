@@ -111,7 +111,9 @@ func (s Set) Match(r render.Result) (Entry, bool) {
 		if e.RuleID != r.RuleID {
 			continue
 		}
-		if e.SourceFile != "" {
+		// Exact match first: annotation entries hold a literal path, which
+		// may contain glob characters such as "[".
+		if e.SourceFile != "" && e.SourceFile != r.SourceFile {
 			if ok, _ := filepath.Match(e.SourceFile, r.SourceFile); !ok {
 				continue
 			}

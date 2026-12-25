@@ -146,3 +146,13 @@ func TestFromAnnotation_ScopedToObject(t *testing.T) {
 		t.Error("annotation suppression leaked across source files")
 	}
 }
+
+// An annotation entry's SourceFile is the object's literal path, so glob
+// characters in it ("[team]" is a character class) must not break the match.
+func TestFromAnnotation_MatchesPathWithGlobCharacters(t *testing.T) {
+	const path = "apps/[team]/role.yaml"
+	s := NewSet(FromAnnotation([]string{"some.rule"}, path, "svc"))
+	if _, ok := s.Match(render.Result{RuleID: "some.rule", SourceFile: path, ObjectName: "svc"}); !ok {
+		t.Error("annotation suppression did not match its own file")
+	}
+}
