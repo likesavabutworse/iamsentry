@@ -14,6 +14,19 @@ type Document struct {
 	Version   string      `json:"Version,omitempty"`
 	Id        string      `json:"Id,omitempty"`
 	Statement []Statement `json:"Statement"`
+
+	// Raw is the document's source JSON. Decoding ignores key case and drops
+	// unknown keys, so only Raw shows AWS what will really be applied.
+	Raw string `json:"-"`
+}
+
+// JSON returns the document as written when known, else re-encodes it.
+func (d Document) JSON() (string, error) {
+	if d.Raw != "" {
+		return d.Raw, nil
+	}
+	b, err := json.Marshal(d)
+	return string(b), err
 }
 
 // Statement is a single IAM policy statement. Action/Resource/NotAction/
@@ -90,5 +103,6 @@ func ParseDocument(raw string) (Document, error) {
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
 		return Document{}, fmt.Errorf("parsing IAM policy document: %w", err)
 	}
+	doc.Raw = raw
 	return doc, nil
 }

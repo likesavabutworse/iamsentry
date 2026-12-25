@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -223,4 +226,32 @@ func (f *locatingAPI) ValidatePolicy(context.Context, *accessanalyzer.ValidatePo
 			&types.PathElementMemberIndex{Value: 1},
 		}}},
 	}}}, nil
+}
+
+// AWS must see the policy exactly as written: Go's JSON decoding ignores key
+// case and drops unknown keys, so re-encoding the parsed struct would hide
+// both mistakes from Access Analyzer.
+func TestRunAccessAnalyzer_SendsPolicyAsWritten(t *testing.T) {
+	const doc = `{"Version":"2012-10-17","Statement":[{"effect":"Allow","Action":"s3:GetObject","Resource":"*","Condtion":{"Bool":{"aws:SecureTransport":"true"}}}]}`
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "p.yaml"), []byte("apiVersion: iam.services.k8s.aws/v1alpha1\nkind: Policy\nspec:\n  name: p\n  policyDocument: '"+doc+"'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "raw.json"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	objs, _, err := input.Scan(dir)
+	if err != nil || len(objs) != 2 {
+		t.Fatalf("Scan: objs=%d err=%v", len(objs), err)
+	}
+	for _, obj := range objs {
+		fake := &capturingAPI{}
+		if _, err := runAccessAnalyzer(context.Background(), awsval.NewClient(fake), obj); err != nil {
+			t.Fatalf("runAccessAnalyzer: %v", err)
+		}
+		sent := *fake.calls[0].PolicyDocument
+		if !strings.Contains(sent, `"effect"`) || !strings.Contains(sent, `"Condtion"`) {
+			t.Errorf("%s: sent %s, want the original keys kept", obj.SourceFile, sent)
+		}
+	}
 }

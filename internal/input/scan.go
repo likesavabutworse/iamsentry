@@ -591,5 +591,7 @@ func decodeDocument(doc map[string]any) (policy.Document, error) {
 	if err := json.Unmarshal(b, &d); err != nil {
 		return policy.Document{}, err
 	}
+	// b keeps the source's keys as written, which is what AWS must see.
+	d.Raw = string(b)
 	return d, nil
 }

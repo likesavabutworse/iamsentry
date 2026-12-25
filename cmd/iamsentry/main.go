@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -371,11 +370,11 @@ func runAccessAnalyzer(ctx context.Context, c *awsval.Client, obj input.Object) 
 			return
 		}
 		g.Go(func() error {
-			raw, err := json.Marshal(doc)
+			raw, err := doc.JSON()
 			if err != nil {
 				return err
 			}
-			findings, err := c.ValidatePolicy(gctx, string(raw), policyType, resourceType)
+			findings, err := c.ValidatePolicy(gctx, raw, policyType, resourceType)
 			if err != nil {
 				return err
 			}
@@ -435,7 +434,7 @@ func runDenyListChecks(ctx context.Context, c *awsval.Client, obj input.Object, 
 		if ld.doc == nil {
 			continue
 		}
-		raw, err := json.Marshal(ld.doc)
+		raw, err := ld.doc.JSON()
 		if err != nil {
 			return nil, err
 		}
@@ -446,7 +445,7 @@ func runDenyListChecks(ctx context.Context, c *awsval.Client, obj input.Object, 
 		for _, entry := range entries {
 			g.Go(func() error {
 				access := []types.Access{{Actions: entry.Actions, Resources: entry.Resources}}
-				findings, err := c.CheckAccessNotGranted(gctx, string(raw), access, types.AccessCheckPolicyTypeIdentityPolicy)
+				findings, err := c.CheckAccessNotGranted(gctx, raw, access, types.AccessCheckPolicyTypeIdentityPolicy)
 				if err != nil {
 					return fmt.Errorf("deny-list entry %q: %w", entry.ID, err)
 				}
